@@ -199,6 +199,49 @@ export async function getTeacherAssignedSectionIds(userId: string): Promise<stri
 }
 
 /**
+ * Returns the active section IDs where a teacher is the designated Class Teacher
+ * (either `sections.classTeacherId` or `teacherAssignments.isPrimaryClassTeacher`).
+ * Only designated Class Teachers (and Admins) may modify attendance records.
+ */
+export async function getTeacherClassTeacherSectionIds(
+  userId: string
+): Promise<string[]> {
+  const teacherRow = await db.query.teachers.findFirst({
+    where: and(eq(teachers.userId, userId), eq(teachers.isActive, true)),
+  });
+
+  if (!teacherRow) {
+    return [];
+  }
+
+  const [primaryAssignments, classTeacherSections] = await Promise.all([
+    db
+      .select({ sectionId: teacherAssignments.sectionId })
+      .from(teacherAssignments)
+      .innerJoin(sections, eq(sections.id, teacherAssignments.sectionId))
+      .where(
+        and(
+          eq(teacherAssignments.teacherId, teacherRow.id),
+          eq(teacherAssignments.isActive, true),
+          eq(teacherAssignments.isPrimaryClassTeacher, true),
+          eq(sections.isActive, true)
+        )
+      ),
+    db
+      .select({ sectionId: sections.id })
+      .from(sections)
+      .where(
+        and(eq(sections.classTeacherId, teacherRow.id), eq(sections.isActive, true))
+      ),
+  ]);
+
+  const sectionSet = new Set<string>();
+  for (const r of primaryAssignments) sectionSet.add(r.sectionId);
+  for (const r of classTeacherSections) sectionSet.add(r.sectionId);
+  return Array.from(sectionSet);
+}
+
+/**
  * Pure scope evaluator (also unit-testable without DB): verifies whether
  * a user has access to a given section.
  */
@@ -217,7 +260,7 @@ export function isSectionAccessible(params: {
 }
 
 /**
- * Server-side guard enforcing class/section scope for Admin and Teacher operations.
+ * Server-side guard enforcing class/section read/view scope for Admin and Teacher operations.
  */
 export async function assertSectionAccess(
   session: AppUserSession,
@@ -238,6 +281,33 @@ export async function assertSectionAccess(
   }
   throw new AuthorizationError(
     "You are not authorized to access records for this class section.",
+    403
+  );
+}
+
+/**
+ * Server-side guard enforcing Class Teacher-only write/modify scope for attendance
+ * operations. Subject teachers who are not the designated Class Teacher are rejected.
+ */
+export async function assertClassTeacherSectionAccess(
+  session: AppUserSession,
+  sectionId: string
+): Promise<void> {
+  if (session.appUser.role === USER_ROLES.ADMIN) {
+    return;
+  }
+  if (session.appUser.role === USER_ROLES.TEACHER) {
+    const classTeacherIds = await getTeacherClassTeacherSectionIds(session.appUser.id);
+    if (isSectionAccessible({
+      role: session.appUser.role,
+      targetSectionId: sectionId,
+      assignedSectionIds: classTeacherIds,
+    })) {
+      return;
+    }
+  }
+  throw new AuthorizationError(
+    "Only the designated Class Teacher or an Administrator can modify attendance for this section.",
     403
   );
 }

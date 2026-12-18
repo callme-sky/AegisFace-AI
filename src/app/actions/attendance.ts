@@ -20,8 +20,8 @@ import {
 import { USER_ROLES } from "@/config/roles";
 import { siteConfig } from "@/config/site";
 import {
+  assertClassTeacherSectionAccess,
   assertRole,
-  assertSectionAccess,
   AuthorizationError,
 } from "@/lib/auth/session";
 import {
@@ -108,6 +108,86 @@ export async function updateDefaultCutoffSettingAction(
   }
 }
 
+export async function updateGovernanceSettingsAction(
+  formData: FormData
+): Promise<ActionResult<{ retentionDays: number; autoFaceAttendance: boolean }>> {
+  try {
+    const session = await assertRole([USER_ROLES.ADMIN]);
+    const rawDays = Number.parseInt(
+      formData.get("biometricRetentionDays")?.toString() ?? "",
+      10
+    );
+    const autoFace =
+      formData.get("autoFaceAttendance") === "true" ||
+      formData.get("autoFaceAttendance") === "on";
+
+    if (!Number.isInteger(rawDays) || rawDays < 30 || rawDays > 3650) {
+      return {
+        success: false,
+        error: "Biometric retention period must be between 30 and 3650 days.",
+      };
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(systemSettings)
+        .values({
+          key: "biometric_retention_days",
+          value: rawDays,
+          description: "Number of days encrypted biometric templates are retained.",
+          updatedByUserId: session.appUser.id,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: systemSettings.key,
+          set: {
+            value: rawDays,
+            updatedByUserId: session.appUser.id,
+            updatedAt: new Date(),
+          },
+        });
+
+      await tx
+        .insert(systemSettings)
+        .values({
+          key: "auto_face_attendance_enabled",
+          value: autoFace,
+          description: "Whether high-confidence facial recognition marks attendance automatically.",
+          updatedByUserId: session.appUser.id,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: systemSettings.key,
+          set: {
+            value: autoFace,
+            updatedByUserId: session.appUser.id,
+            updatedAt: new Date(),
+          },
+        });
+
+      await logAudit(tx, {
+        actorUserId: session.appUser.id,
+        actorRole: session.appUser.role,
+        action: "SETTING_GOVERNANCE_UPDATED",
+        entityType: "system_setting",
+        entityId: "biometric_governance",
+        details: { biometricRetentionDays: rawDays, autoFaceAttendance: autoFace },
+      });
+    });
+
+    revalidatePath("/settings");
+    return {
+      success: true,
+      data: { retentionDays: rawDays, autoFaceAttendance: autoFace },
+    };
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      return { success: false, error: error.message };
+    }
+    return { success: false, error: "Could not save governance settings." };
+  }
+}
+
 export async function createAttendanceScheduleAction(
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
@@ -189,7 +269,7 @@ export async function openAttendanceSessionAction(
     }
 
     const d = parsed.data;
-    await assertSectionAccess(session, d.sectionId);
+    await assertClassTeacherSectionAccess(session, d.sectionId);
 
     // Verify section is active and belongs to the specified class and academic session
     const validSectionHierarchy = await db
@@ -350,7 +430,7 @@ export async function closeAttendanceSessionAction(
       return { success: false, error: "Attendance session not found." };
     }
 
-    await assertSectionAccess(session, attSession.sectionId);
+    await assertClassTeacherSectionAccess(session, attSession.sectionId);
 
     if (attSession.status === "closed") {
       return { success: false, error: "Attendance session is already closed." };
@@ -529,7 +609,7 @@ export async function markManualAttendanceAction(
       return { success: false, error: "Attendance session not found." };
     }
 
-    await assertSectionAccess(session, attSession.sectionId);
+    await assertClassTeacherSectionAccess(session, attSession.sectionId);
 
     // Ensure student is actively enrolled in this section
     const [enrollment] = await db
@@ -722,7 +802,7 @@ export async function recordCheckOutAction(
     }
 
     if (record.sectionId) {
-      await assertSectionAccess(session, record.sectionId);
+      await assertClassTeacherSectionAccess(session, record.sectionId);
     } else if (session.appUser.role !== USER_ROLES.ADMIN) {
       return { success: false, error: "Unauthorized attendance check-out." };
     }

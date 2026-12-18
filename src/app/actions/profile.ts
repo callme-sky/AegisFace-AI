@@ -13,6 +13,7 @@ import {
   detectImageMimeFromBytes,
   extractAvatarStoragePath,
 } from "@/lib/profile/image-validation";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit/logger";
 import type { ActionResult } from "@/types";
@@ -151,17 +152,50 @@ export async function uploadAvatarAction(
 
   try {
     const supabase = await createClient();
-    const { error: uploadError } = await supabase.storage
+    const adminSupabase = createAdminClient();
+    let storageClient: NonNullable<typeof adminSupabase> | typeof supabase = supabase;
+
+    let { error: uploadError } = await supabase.storage
       .from("avatars")
       .upload(storagePath, bytes, {
         contentType: detected.mime,
         upsert: false,
       });
 
+    if (uploadError && adminSupabase) {
+      // Ensure private avatars bucket exists, then retry with server-side admin client
+      const { error: adminUploadErr } = await adminSupabase.storage
+        .from("avatars")
+        .upload(storagePath, bytes, {
+          contentType: detected.mime,
+          upsert: false,
+        });
+
+      if (adminUploadErr && /bucket.*not found/i.test(adminUploadErr.message)) {
+        await adminSupabase.storage.createBucket("avatars", {
+          public: false,
+          fileSizeLimit: MAX_AVATAR_BYTES,
+          allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+        });
+        const retry = await adminSupabase.storage
+          .from("avatars")
+          .upload(storagePath, bytes, {
+            contentType: detected.mime,
+            upsert: false,
+          });
+        uploadError = retry.error;
+      } else {
+        uploadError = adminUploadErr;
+      }
+      if (!uploadError) {
+        storageClient = adminSupabase;
+      }
+    }
+
     if (uploadError) {
       return {
         success: false,
-        error: "Unable to upload avatar to private storage. Please check storage policies.",
+        error: "Unable to upload avatar to private storage. Please check storage configuration.",
       };
     }
 
@@ -174,7 +208,7 @@ export async function uploadAvatarAction(
         .where(eq(users.id, session.appUser.id));
     } catch (dbErr) {
       // Remove newly uploaded object if DB update fails to avoid orphans
-      await supabase.storage.from("avatars").remove([storagePath]);
+      await storageClient.storage.from("avatars").remove([storagePath]);
       throw dbErr;
     }
 
@@ -185,7 +219,7 @@ export async function uploadAvatarAction(
       previousStoragePath.startsWith(`${session.authUser.id}/`)
     ) {
       try {
-        await supabase.storage.from("avatars").remove([previousStoragePath]);
+        await storageClient.storage.from("avatars").remove([previousStoragePath]);
       } catch (cleanupErr) {
         console.error("Previous avatar cleanup failed:", cleanupErr);
       }
@@ -200,6 +234,7 @@ export async function uploadAvatarAction(
     });
 
     revalidatePath("/profile");
+    revalidatePath("/", "layout");
     return {
       success: true,
       data: { avatarUrl: `/api/avatar/${session.appUser.id}` },
@@ -207,5 +242,43 @@ export async function uploadAvatarAction(
   } catch (error) {
     console.error("Avatar upload failed:", error);
     return { success: false, error: "Unexpected error uploading avatar." };
+  }
+}
+
+export async function removeAvatarAction(): Promise<ActionResult> {
+  const session = await getAppUser();
+  if (!session) {
+    return { success: false, error: "Authentication required." };
+  }
+
+  const previousStoragePath = extractAvatarStoragePath(session.appUser.avatarUrl);
+
+  try {
+    await db
+      .update(users)
+      .set({ avatarUrl: null, updatedAt: new Date() })
+      .where(eq(users.id, session.appUser.id));
+
+    if (previousStoragePath && previousStoragePath.startsWith(`${session.authUser.id}/`)) {
+      const adminSupabase = createAdminClient();
+      const supabase = await createClient();
+      const client = adminSupabase ?? supabase;
+      await client.storage.from("avatars").remove([previousStoragePath]);
+    }
+
+    await logAudit(db, {
+      actorUserId: session.appUser.id,
+      actorRole: session.appUser.role,
+      action: "PROFILE_AVATAR_REMOVED",
+      entityType: "user",
+      entityId: session.appUser.id,
+    });
+
+    revalidatePath("/profile");
+    revalidatePath("/", "layout");
+    return { success: true };
+  } catch (error) {
+    console.error("Avatar removal failed:", error);
+    return { success: false, error: "Could not remove profile photo." };
   }
 }

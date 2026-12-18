@@ -16,12 +16,14 @@ export interface PortalNavItem {
     | "BarChart3"
     | "Bell"
     | "Settings"
+    | "UserCog"
     | "UserCircle";
 }
 
 export const ROLE_NAV_ITEMS: Record<UserRole, readonly PortalNavItem[]> = {
   admin: [
     { title: "Dashboard", href: "/dashboard/admin", icon: "LayoutDashboard" },
+    { title: "Accounts", href: "/accounts", icon: "UserCog" },
     { title: "Students", href: "/students", icon: "Users" },
     { title: "Teachers", href: "/teachers", icon: "UserCheck" },
     { title: "Classes & Sections", href: "/academics/classes", icon: "BookOpen" },

@@ -14,8 +14,8 @@ import {
 import { USER_ROLES } from "@/config/roles";
 import { env } from "@/config/env";
 import {
+  assertClassTeacherSectionAccess,
   assertRole,
-  assertSectionAccess,
   AuthorizationError,
 } from "@/lib/auth/session";
 import {
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await assertSectionAccess(session, attSession.sectionId);
+    await assertClassTeacherSectionAccess(session, attSession.sectionId);
 
     if (attSession.status !== "open") {
       return NextResponse.json(

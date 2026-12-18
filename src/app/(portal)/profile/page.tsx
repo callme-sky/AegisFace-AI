@@ -61,6 +61,8 @@ export default async function ProfilePage() {
         <CardContent>
           <ProfileForm
             initialData={{
+              userId: appUser.id,
+              hasAvatar: Boolean(appUser.avatarUrl),
               fullName: appUser.fullName,
               email: appUser.email,
               role: appUser.role,

@@ -1,9 +1,10 @@
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte } from "drizzle-orm";
 import { BarChart3 } from "lucide-react";
 import { db } from "@/db";
 import { attendanceRecords, classes, sections, users } from "@/db/schema";
 import { USER_ROLES } from "@/config/roles";
 import { getTeacherAssignedSectionIds, requireAuthUser } from "@/lib/auth/session";
+import { getSchoolDateISO } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState } from "@/components/layout/empty-state";
 import { ReportExportActions } from "@/components/reports/report-export-actions";
@@ -18,15 +19,47 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+const ALLOWED_STATUSES = new Set(["present", "late", "absent", "excused"]);
+
+function resolvePeriodDates(period: string, rawFrom: string, rawTo: string): { fromDate: string; toDate: string } {
+  const todayIso = getSchoolDateISO();
+  if (period === "daily") {
+    return { fromDate: todayIso, toDate: todayIso };
+  }
+  if (period === "weekly") {
+    const d = new Date(`${todayIso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 6);
+    return { fromDate: d.toISOString().slice(0, 10), toDate: todayIso };
+  }
+  if (period === "monthly") {
+    return { fromDate: `${todayIso.slice(0, 7)}-01`, toDate: todayIso };
+  }
+  return { fromDate: rawFrom, toDate: rawTo };
+}
+
 export default async function ReportsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string; to?: string }>;
+  searchParams: Promise<{
+    period?: string;
+    from?: string;
+    to?: string;
+    classId?: string;
+    status?: string;
+    q?: string;
+  }>;
 }) {
   const { appUser } = await requireAuthUser();
   const params = await searchParams;
-  const fromDate = params.from?.trim() ?? "";
-  const toDate = params.to?.trim() ?? "";
+  const period = params.period?.trim() ?? "custom";
+  const { fromDate, toDate } = resolvePeriodDates(
+    period,
+    params.from?.trim() ?? "",
+    params.to?.trim() ?? ""
+  );
+  const classId = params.classId?.trim() ?? "";
+  const statusFilter = params.status?.trim() ?? "";
+  const studentQuery = params.q?.trim() ?? "";
 
   const conditions = [];
   if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
@@ -35,6 +68,29 @@ export default async function ReportsPage({
   if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
     conditions.push(lte(attendanceRecords.attendanceDate, toDate));
   }
+  if (/^[0-9a-fA-F-]{36}$/.test(classId)) {
+    conditions.push(eq(attendanceRecords.classId, classId));
+  }
+  if (ALLOWED_STATUSES.has(statusFilter)) {
+    conditions.push(
+      eq(
+        attendanceRecords.status,
+        statusFilter as "present" | "late" | "absent" | "excused"
+      )
+    );
+  }
+  if (studentQuery) {
+    conditions.push(ilike(users.fullName, `%${studentQuery}%`));
+  }
+
+  const classOptions =
+    appUser.role === USER_ROLES.ADMIN || appUser.role === USER_ROLES.TEACHER
+      ? await db
+        .select({ id: classes.id, name: classes.name })
+        .from(classes)
+        .where(eq(classes.isActive, true))
+        .orderBy(asc(classes.numericLevel))
+      : [];
 
   let hasScope = true;
   if (appUser.role === USER_ROLES.STUDENT) {
@@ -51,21 +107,21 @@ export default async function ReportsPage({
 
   const rows = hasScope
     ? await db
-        .select({
-          id: attendanceRecords.id,
-          date: attendanceRecords.attendanceDate,
-          status: attendanceRecords.status,
-          fullName: users.fullName,
-          className: classes.name,
-          sectionName: sections.name,
-        })
-        .from(attendanceRecords)
-        .innerJoin(users, eq(attendanceRecords.subjectUserId, users.id))
-        .leftJoin(classes, eq(attendanceRecords.classId, classes.id))
-        .leftJoin(sections, eq(attendanceRecords.sectionId, sections.id))
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(attendanceRecords.attendanceDate))
-        .limit(1000)
+      .select({
+        id: attendanceRecords.id,
+        date: attendanceRecords.attendanceDate,
+        status: attendanceRecords.status,
+        fullName: users.fullName,
+        className: classes.name,
+        sectionName: sections.name,
+      })
+      .from(attendanceRecords)
+      .innerJoin(users, eq(attendanceRecords.subjectUserId, users.id))
+      .leftJoin(classes, eq(attendanceRecords.classId, classes.id))
+      .leftJoin(sections, eq(attendanceRecords.sectionId, sections.id))
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(attendanceRecords.attendanceDate))
+      .limit(1000)
     : [];
 
   const total = rows.length;
@@ -113,12 +169,38 @@ export default async function ReportsPage({
           { label: "Dashboard", href: `/dashboard/${appUser.role}` },
           { label: "Reports" },
         ]}
-        actions={<ReportExportActions fromDate={fromDate} toDate={toDate} />}
+        actions={
+          <ReportExportActions
+            fromDate={fromDate}
+            toDate={toDate}
+            classId={classId}
+            status={statusFilter}
+            studentQuery={studentQuery}
+          />
+        }
       />
 
       <Card className="print:hidden">
-        <CardContent className="pt-6">
+        <CardContent className="space-y-4 pt-6">
+          <div className="flex flex-wrap gap-2">
+            <a href="/reports?period=daily">
+              <Button size="sm" variant={period === "daily" ? "default" : "outline"} type="button">
+                Daily
+              </Button>
+            </a>
+            <a href="/reports?period=weekly">
+              <Button size="sm" variant={period === "weekly" ? "default" : "outline"} type="button">
+                Weekly
+              </Button>
+            </a>
+            <a href="/reports?period=monthly">
+              <Button size="sm" variant={period === "monthly" ? "default" : "outline"} type="button">
+                Monthly
+              </Button>
+            </a>
+          </div>
           <form method="GET" className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="period" value="custom" />
             <div className="space-y-1">
               <label htmlFor="from" className="text-xs font-medium">
                 From Date
@@ -131,6 +213,56 @@ export default async function ReportsPage({
               </label>
               <Input id="to" name="to" type="date" defaultValue={toDate} />
             </div>
+            {classOptions.length > 0 && (
+              <div className="space-y-1">
+                <label htmlFor="classId" className="text-xs font-medium">
+                  Class
+                </label>
+                <select
+                  id="classId"
+                  name="classId"
+                  defaultValue={classId}
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-sm dark:border-zinc-800 dark:bg-zinc-950"
+                >
+                  <option value="">All Classes</option>
+                  {classOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="space-y-1">
+              <label htmlFor="status" className="text-xs font-medium">
+                Status
+              </label>
+              <select
+                id="status"
+                name="status"
+                defaultValue={statusFilter}
+                className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-sm dark:border-zinc-800 dark:bg-zinc-950"
+              >
+                <option value="">All Statuses</option>
+                <option value="present">Present</option>
+                <option value="late">Late</option>
+                <option value="absent">Absent</option>
+                <option value="excused">Excused</option>
+              </select>
+            </div>
+            {appUser.role !== USER_ROLES.STUDENT && (
+              <div className="space-y-1">
+                <label htmlFor="q" className="text-xs font-medium">
+                  Student Name
+                </label>
+                <Input
+                  id="q"
+                  name="q"
+                  placeholder="Search student..."
+                  defaultValue={studentQuery}
+                />
+              </div>
+            )}
             <Button type="submit" size="sm">
               Apply Filter
             </Button>

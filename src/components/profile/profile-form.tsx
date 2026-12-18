@@ -1,13 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, Save, Upload } from "lucide-react";
-import { updateProfileAction, uploadAvatarAction } from "@/app/actions/profile";
+import { useRouter } from "next/navigation";
+import { Loader2, Save, Trash2, Upload } from "lucide-react";
+import {
+  removeAvatarAction,
+  updateProfileAction,
+  uploadAvatarAction,
+} from "@/app/actions/profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 interface ProfileFormProps {
   initialData: {
+    userId: string;
+    hasAvatar: boolean;
     fullName: string;
     email: string;
     role: string;
@@ -20,12 +27,23 @@ interface ProfileFormProps {
 }
 
 export function ProfileForm({ initialData }: ProfileFormProps) {
+  const router = useRouter();
   const [isPending, setIsPending] = React.useState(false);
   const [isUploading, setIsUploading] = React.useState(false);
+  const [isRemoving, setIsRemoving] = React.useState(false);
+  const [hasAvatar, setHasAvatar] = React.useState(initialData.hasAvatar);
+  const [avatarVersion, setAvatarVersion] = React.useState(1);
   const [feedback, setFeedback] = React.useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const initials = initialData.fullName
+    .split(" ")
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase();
 
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -35,6 +53,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
     setIsPending(false);
     if (res.success) {
       setFeedback({ type: "success", text: res.data?.message ?? "Profile updated." });
+      router.refresh();
     } else {
       setFeedback({ type: "error", text: res.error ?? "Failed to update profile." });
     }
@@ -42,6 +61,7 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
 
   const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
     setIsUploading(true);
     setFeedback(null);
@@ -50,9 +70,26 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
     const res = await uploadAvatarAction(fd);
     setIsUploading(false);
     if (res.success) {
+      setHasAvatar(true);
+      setAvatarVersion((v) => v + 1);
       setFeedback({ type: "success", text: "Profile photo updated." });
+      router.refresh();
     } else {
       setFeedback({ type: "error", text: res.error ?? "Failed to upload photo." });
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    setIsRemoving(true);
+    setFeedback(null);
+    const res = await removeAvatarAction();
+    setIsRemoving(false);
+    if (res.success) {
+      setHasAvatar(false);
+      setFeedback({ type: "success", text: "Profile photo removed." });
+      router.refresh();
+    } else {
+      setFeedback({ type: "error", text: res.error ?? "Failed to remove photo." });
     }
   };
 
@@ -71,21 +108,53 @@ export function ProfileForm({ initialData }: ProfileFormProps) {
         </div>
       )}
 
-      <div className="flex items-center gap-4">
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800">
-          {isUploading ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Upload className="size-3.5" />
-          )}
-          Upload Profile Photo (JPEG/PNG/WebP, max 2 MB)
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={handleAvatarChange}
-            className="hidden"
+      <div className="flex flex-wrap items-center gap-4">
+        {hasAvatar ? (
+          <img
+            src={`/api/avatar/${initialData.userId}?v=${avatarVersion}`}
+            alt={initialData.fullName}
+            className="size-16 rounded-full border border-zinc-200 object-cover dark:border-zinc-800"
           />
-        </label>
+        ) : (
+          <div className="flex size-16 items-center justify-center rounded-full bg-zinc-900 text-lg font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
+            {initials || "U"}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800">
+            {isUploading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Upload className="size-3.5" />
+            )}
+            {hasAvatar ? "Replace Photo" : "Upload Profile Photo"} (JPEG/PNG/WebP, max 2 MB)
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleAvatarChange}
+              disabled={isUploading || isRemoving}
+              className="hidden"
+            />
+          </label>
+
+          {hasAvatar && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isUploading || isRemoving}
+              onClick={handleAvatarRemove}
+            >
+              {isRemoving ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="size-3.5" />
+              )}
+              Remove Photo
+            </Button>
+          )}
+        </div>
       </div>
 
       <form onSubmit={handleSave} className="space-y-4">

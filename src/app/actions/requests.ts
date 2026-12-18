@@ -19,8 +19,8 @@ import {
 } from "@/db/schema";
 import { canReviewAttendanceRequest, USER_ROLES } from "@/config/roles";
 import {
+  assertClassTeacherSectionAccess,
   assertRole,
-  assertSectionAccess,
   AuthorizationError,
   getAppUser,
 } from "@/lib/auth/session";
@@ -294,7 +294,7 @@ export async function reviewAttendanceRequestAction(
       if (!reqRow.sectionId) {
         return { success: false, error: "Request is outside your assigned sections." };
       }
-      await assertSectionAccess(session, reqRow.sectionId);
+      await assertClassTeacherSectionAccess(session, reqRow.sectionId);
     }
 
     const now = new Date();

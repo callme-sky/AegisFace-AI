@@ -86,9 +86,13 @@ export async function createTeacherAction(
       });
 
     if (authError || !createdAuth.user) {
+      const rawMsg = authError?.message ?? "";
+      const errorMsg = /invalid api key/i.test(rawMsg)
+        ? "Supabase rejected SUPABASE_SERVICE_ROLE_KEY (Invalid API key). Verify SUPABASE_SERVICE_ROLE_KEY and NEXT_PUBLIC_SUPABASE_URL in your server environment."
+        : rawMsg || "Failed to create teacher authentication account.";
       return {
         success: false,
-        error: authError?.message ?? "Failed to create teacher authentication account.",
+        error: errorMsg,
       };
     }
 

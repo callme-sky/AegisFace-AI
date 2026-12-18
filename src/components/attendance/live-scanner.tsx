@@ -106,6 +106,8 @@ export function LiveAttendanceScanner({
   const overlayRef = React.useRef<HTMLCanvasElement>(null);
   const captureRef = React.useRef<HTMLCanvasElement>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
+  const scanAbortRef = React.useRef<AbortController | null>(null);
+  const cameraActiveRef = React.useRef(false);
 
   const [selectedSessionId, setSelectedSessionId] = React.useState(
     initialSessionId || sessions[0]?.id || ""
@@ -127,16 +129,40 @@ export function LiveAttendanceScanner({
 
   const currentSession = sessions.find((s) => s.id === selectedSessionId) ?? sessions[0];
 
+  const clearOverlay = React.useCallback(() => {
+    const overlay = overlayRef.current;
+    if (overlay) {
+      const ctx = overlay.getContext("2d");
+      ctx?.clearRect(0, 0, overlay.width, overlay.height);
+    }
+    const capture = captureRef.current;
+    if (capture) {
+      const ctx = capture.getContext("2d");
+      ctx?.clearRect(0, 0, capture.width, capture.height);
+    }
+  }, []);
+
   const stopCamera = React.useCallback(() => {
+    if (scanAbortRef.current) {
+      scanAbortRef.current.abort();
+      scanAbortRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
     if (videoRef.current) {
+      videoRef.current.pause();
       videoRef.current.srcObject = null;
     }
+    clearOverlay();
+    cameraActiveRef.current = false;
     setCameraActive(false);
-  }, []);
+    setScanning(false);
+    setMatches([]);
+    setCameraError(null);
+    setStatusMessage("Start the camera and click Scan Frame to recognize consenting students.");
+  }, [clearOverlay]);
 
   React.useEffect(() => {
     return () => stopCamera();
@@ -166,15 +192,34 @@ export function LiveAttendanceScanner({
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
+        cameraActiveRef.current = true;
         setCameraActive(true);
+        setStatusMessage("Camera active. Click Scan Frame to recognize consenting students.");
         if (navigator.mediaDevices.enumerateDevices) {
           const all = await navigator.mediaDevices.enumerateDevices();
           setDevices(all.filter((d) => d.kind === "videoinput"));
         }
-      } catch {
-        setCameraError(
-          "Camera permission denied or no camera found. You can mark attendance manually without penalty."
-        );
+      } catch (err) {
+        cameraActiveRef.current = false;
+        setCameraActive(false);
+        const errName = err instanceof DOMException ? err.name : "";
+        if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+          setCameraError(
+            "Camera permission was denied. Allow camera access in your browser settings or use Manual Roll Call."
+          );
+        } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+          setCameraError(
+            "No camera device was found. Connect a camera or use Manual Roll Call."
+          );
+        } else if (errName === "NotReadableError" || errName === "TrackStartError") {
+          setCameraError(
+            "Camera is currently in use by another application. Close other camera apps and retry."
+          );
+        } else {
+          setCameraError(
+            "Unable to start camera. You can mark attendance manually without penalty."
+          );
+        }
       }
     },
     [facingMode, selectedDeviceId, stopCamera]
@@ -224,7 +269,9 @@ export function LiveAttendanceScanner({
   }, []);
 
   const captureAndRecognize = async () => {
-    if (!videoRef.current || !captureRef.current || !selectedSessionId) return;
+    if (!videoRef.current || !captureRef.current || !selectedSessionId || !cameraActiveRef.current) {
+      return;
+    }
     const video = videoRef.current;
     const canvas = captureRef.current;
     canvas.width = video.videoWidth || 640;
@@ -234,23 +281,30 @@ export function LiveAttendanceScanner({
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const frameBase64 = canvas.toDataURL("image/jpeg", 0.82);
 
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+
     setScanning(true);
     setStatusMessage("Scanning faces in memory (no photo is saved)...");
     try {
       const res = await fetch("/api/face/recognize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           attendanceSessionId: selectedSessionId,
           frameBase64,
           multiFace,
         }),
       });
+      if (controller.signal.aborted || !cameraActiveRef.current) return;
       const data = await res.json();
       if (!res.ok) {
         setStatusMessage(data.error ?? "Recognition request failed.");
         return;
       }
+      if (!cameraActiveRef.current) return;
       const nextMatches = (data.matches ?? []) as RecognitionMatch[];
       setMatches(nextMatches);
       drawOverlay(nextMatches);
@@ -266,11 +320,19 @@ export function LiveAttendanceScanner({
         }
       }
       setStatusMessage(data.message ?? "Scan completed.");
-    } catch {
-      setStatusMessage(
-        "Could not reach the recognition service. Use manual attendance below as fallback."
-      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (cameraActiveRef.current) {
+        setStatusMessage(
+          "Could not reach the recognition service. Use manual attendance below as fallback."
+        );
+      }
     } finally {
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+      }
       setScanning(false);
     }
   };

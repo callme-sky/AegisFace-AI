@@ -19,6 +19,26 @@ interface AppShellProps {
 export function AppShell({ user, unreadNotifications, children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
+  const [sseUnreadCount, setSseUnreadCount] = React.useState<number | null>(null);
+  const liveUnreadCount = sseUnreadCount ?? unreadNotifications;
+
+  React.useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/notifications/stream");
+    es.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as { unreadCount?: number };
+        if (typeof parsed.unreadCount === "number") {
+          setSseUnreadCount(parsed.unreadCount);
+        }
+      } catch {
+        // Ignore malformed SSE event
+      }
+    };
+    return () => {
+      es.close();
+    };
+  }, []);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -99,9 +119,9 @@ export function AppShell({ user, unreadNotifications, children }: AppShellProps)
               className="relative inline-flex size-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <Bell className="size-4" />
-              {unreadNotifications > 0 && (
+              {liveUnreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-zinc-900 px-1 text-[10px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
-                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                  {liveUnreadCount > 99 ? "99+" : liveUnreadCount}
                 </span>
               )}
             </Link>

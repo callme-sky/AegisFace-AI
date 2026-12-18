@@ -5,11 +5,18 @@ import { createClient } from "@supabase/supabase-js";
  * MUST NEVER be imported into client components or exposed to the browser.
  */
 export function createAdminClient() {
-  const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
+    .trim()
+    .replace(/^['"]|['"]$/g, "");
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "")
+    .trim()
+    .replace(/^['"]|['"]$/g, "");
 
-  if (!serviceRoleKey) {
+  if (
+    !supabaseUrl ||
+    !serviceRoleKey ||
+    serviceRoleKey.startsWith("sb_publishable_")
+  ) {
     return null;
   }
 

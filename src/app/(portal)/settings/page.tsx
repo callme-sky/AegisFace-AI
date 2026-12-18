@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { Settings } from "lucide-react";
 import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
@@ -7,7 +6,7 @@ import { siteConfig } from "@/config/site";
 import { env } from "@/config/env";
 import { requireRole } from "@/lib/auth/session";
 import { PageHeader } from "@/components/layout/page-header";
-import { CutoffSettingForm } from "@/components/settings/cutoff-form";
+import { CutoffSettingForm, GovernanceSettingsForm } from "@/components/settings/cutoff-form";
 import {
   Card,
   CardContent,
@@ -19,13 +18,21 @@ import {
 export default async function SettingsPage() {
   await requireRole([USER_ROLES.ADMIN]);
 
-  const settingRow = await db.query.systemSettings.findFirst({
-    where: eq(systemSettings.key, "default_late_cutoff_time"),
-  });
+  const settingsRows = await db.select().from(systemSettings);
+  const settingMap = new Map(settingsRows.map((s) => [s.key, s.value]));
+
   const currentCutoff =
-    typeof settingRow?.value === "string"
-      ? settingRow.value
+    typeof settingMap.get("default_late_cutoff_time") === "string"
+      ? (settingMap.get("default_late_cutoff_time") as string)
       : siteConfig.defaultLateCutoff;
+  const retentionDays =
+    typeof settingMap.get("biometric_retention_days") === "number"
+      ? (settingMap.get("biometric_retention_days") as number)
+      : env.BIOMETRIC_RETENTION_DAYS;
+  const autoFaceAttendance =
+    typeof settingMap.get("auto_face_attendance_enabled") === "boolean"
+      ? (settingMap.get("auto_face_attendance_enabled") as boolean)
+      : env.ENABLE_AUTO_FACE_ATTENDANCE === "true";
 
   return (
     <div className="space-y-6">
@@ -81,8 +88,12 @@ export default async function SettingsPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-500">Biometric Retention Period</span>
-              <span className="font-medium">{env.BIOMETRIC_RETENTION_DAYS} days</span>
+              <span className="font-medium">{retentionDays} days</span>
             </div>
+            <GovernanceSettingsForm
+              retentionDays={retentionDays}
+              autoFaceAttendance={autoFaceAttendance}
+            />
           </CardContent>
         </Card>
       </div>
