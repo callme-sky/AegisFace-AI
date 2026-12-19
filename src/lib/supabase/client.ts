@@ -1,11 +1,16 @@
 import { createBrowserClient } from "@supabase/ssr";
 
+function cleanEnv(value: string | undefined): string {
+  return (value || "").trim().replace(/^['"]|['"]$/g, "");
+}
+
 export function createClient() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
+    cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL).replace(/\/+$/, "") ||
+    "https://placeholder.supabase.co";
   const supabaseAnonKey =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
     "placeholder-anon-key";
 
   return createBrowserClient(supabaseUrl, supabaseAnonKey);

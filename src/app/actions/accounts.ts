@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { USER_ROLES } from "@/config/roles";
 import { assertRole, AuthorizationError } from "@/lib/auth/session";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient, getAdminClientOrError } from "@/lib/supabase/admin";
 import { logAudit } from "@/lib/audit/logger";
 import type { ActionResult } from "@/types";
 
@@ -74,11 +74,11 @@ export async function createUserAccountAction(
       return { success: false, error: msg ?? "Invalid account details." };
     }
 
-    const adminSupabase = createAdminClient();
+    const { client: adminSupabase, error: adminConfigError } = getAdminClientOrError();
     if (!adminSupabase) {
       return {
         success: false,
-        error: "Server account provisioning requires SUPABASE_SERVICE_ROLE_KEY to be configured.",
+        error: adminConfigError,
       };
     }
 
@@ -261,11 +261,11 @@ export async function resetUserPasswordAction(
       return { success: false, error: msg ?? "Invalid password reset input." };
     }
 
-    const adminSupabase = createAdminClient();
+    const { client: adminSupabase, error: adminConfigError } = getAdminClientOrError();
     if (!adminSupabase) {
       return {
         success: false,
-        error: "Password reset requires SUPABASE_SERVICE_ROLE_KEY to be configured.",
+        error: adminConfigError,
       };
     }
 

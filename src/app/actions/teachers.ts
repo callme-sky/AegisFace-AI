@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { USER_ROLES } from "@/config/roles";
 import { assertRole, AuthorizationError } from "@/lib/auth/session";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getAdminClientOrError } from "@/lib/supabase/admin";
 import {
   createTeacherSchema,
   teacherAssignmentSchema,
@@ -43,12 +43,11 @@ export async function createTeacherAction(
       return { success: false, error: msg ?? "Invalid teacher details." };
     }
 
-    const adminSupabase = createAdminClient();
+    const { client: adminSupabase, error: adminConfigError } = getAdminClientOrError();
     if (!adminSupabase) {
       return {
         success: false,
-        error:
-          "Server account provisioning requires SUPABASE_SERVICE_ROLE_KEY to be configured.",
+        error: adminConfigError,
       };
     }
 
